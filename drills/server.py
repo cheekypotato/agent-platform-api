@@ -43,13 +43,38 @@ def read_request(conn):     # similar to keep-alive client
     body = rest[:n]
     return Request(method, path, query_string, version, headers, body)
 
+REASONS = {200: "OK", 201: "Created", 204: "No Content", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed", 
+           500: "Internal Server Error"}
+def send_response(conn, status, body: bytes, headers: dict):  #sends response based on the status codes
+    status_line = f"HTTP/1.1 {status} {REASONS[status]}\r\n"
+    for k in list(headers):
+        if k.lower() == "content-length":               # the server alone owns Content-Length
+            del headers[k]
+    headers["content-length"] = str(len(body))
+    headers_compile=""
+    for key, value in headers.items():
+        headers_compile += f'{key}: {value}\r\n'
+    head = (status_line+headers_compile+"\r\n").encode("iso-8859-1")
+    conn.sendall(head + body)
+
+def handle(req):
+    if req.path == "/" and req.method == "GET":
+        return 200, b"hello from my server\n", {"Content-Type": "text/plain"}
+    if req.path == "/echo" and req.method == "POST":
+        return 200, req.body, {"Content-Type":req.headers.get("content-type", "application/octet-stream")}   # return the request body back, with the request's own Content-Type
+    return 404, b"not found\n", {"Content-Type": "text/plain"}
+
 
 while True:
-    conn,_ = srv.accept()
-    req = read_request(conn)
-    if req is None:
+    conn, addr = srv.accept()
+    try:
+        req = read_request(conn)
+        if req is None:
+            continue
+        status, body, headers = handle(req)
+        send_response(conn, status, body, headers)
+    except Exception as e:
+        print("handler error:", repr(e))
+        send_response(conn, 500, b"internal server error\n", {"Content-Type": "text/plain"})
+    finally:
         conn.close()
-        continue
-    print(req.method, req.path, req.query_string, req.body)
-    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
-    conn.close()
