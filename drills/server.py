@@ -71,6 +71,7 @@ def send_response(conn, status, body: bytes, headers: dict):  #sends response ba
         if k.lower() == "content-length":               # the server alone owns Content-Length
             del headers[k]
     headers["content-length"] = str(len(body))
+    headers['Connection'] = 'close'
     headers_compile=""
     for key, value in headers.items():
         headers_compile += f'{key}: {value}\r\n'
