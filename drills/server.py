@@ -89,11 +89,28 @@ ROUTES = {
     "/echo": {"POST": echo},
 }
 
+ALLOWED_ORIGINS = {"http://localhost:3000"}
+
+def cors_headers(req):
+    origin = req.headers.get("origin")
+    if origin in ALLOWED_ORIGINS:
+        return {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    return {"Vary": "Origin"}
+
 def handle(req):    # assigns status code, body and headers basede on the request 
+    allowed = list(ROUTES[req.path]) + ["OPTIONS"]
     if req.path not in ROUTES:
         return 404, b"Unknown path", {"Content-Type": "text/plain"}
+    elif (req.method == 'OPTIONS'):     # tackle if any request has OPTIONS method on any path
+        origin = req.headers.get("origin")
+        if origin in ALLOWED_ORIGINS:
+            return 204, b"", {"Access-Control-Allow-Origin": origin, "Vary": "Origin",
+            "Access-Control-Allow-Methods": ", ".join(allowed),
+            "Access-Control-Allow-Headers": req.headers.get("access-control-request-headers", ""),
+            "Access-Control-Max-Age": "600",}
+        else: return 204, b"", {}
     elif (req.method not in ROUTES[req.path].keys()):
-        return 405, b"Method not allowed", {'Allow': ','.join(ROUTES[req.path].keys())}
+        return 405, b"Method not allowed", {'Allow': ','.join(allowed)}
     else:
         return (ROUTES[req.path])[req.method](req)
     
@@ -105,7 +122,9 @@ while True:
         if req is None:
             continue
         status, body, headers = handle(req)
+        headers = {**headers,**cors_headers(req)}
         send_response(conn, status, body, headers)
+        print(f'{addr[0]} "{req.method} {req.path} {req.version}" {status} {len(body)}')
     except BadRequest as e:     #Catching the specific error that we raised, prior to the general errors that are caught in Exception 
         send_response(conn, 400, f"bad request: {e}\n".encode(), {"Content-Type": "text/plain"})    
     except Exception as e:
