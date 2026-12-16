@@ -4,12 +4,15 @@ srv = socket.socket()
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind(('127.0.0.1', 8000)) ; srv.listen()
 print("listening on 127.0.0.1:8000")
+from urllib.parse import parse_qs
+import json
 
 @dataclass
 class Request:      #create Request class for storing values
     method : str
     path : str
     query_string : str
+    query: dict
     version : str
     headers : dict
     body : bytes = b''
@@ -39,6 +42,7 @@ def read_request(conn):     # similar to keep-alive client  #to parse the reques
     if not target.startswith("/"):
         raise BadRequest(f"Invalid target: {target!r}")
     path, _, query_string = target.partition("?")
+    query = parse_qs(query_string, keep_blank_values= True)
     if path[0] != '/':
         raise BadRequest(f'Invalid Path: {path!r}')
 
@@ -62,7 +66,7 @@ def read_request(conn):     # similar to keep-alive client  #to parse the reques
         rest += chunk
 
     body = rest[:n]
-    return Request(method, path, query_string, version, headers, body)
+    return Request(method, path, query_string, query,  version, headers, body)  #Pass values strictly in the same order as when defining the dataclass
 
 REASONS = {200: "OK", 201: "Created", 204: "No Content", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed", 
            500: "Internal Server Error"}
@@ -135,6 +139,9 @@ def echo(req, params): return 200, req.body, {"Content-Type":req.headers.get("co
 @route("GET", "/users/{id}")
 def get_user(req, params):
     return 200, f"user {params['id']}\n".encode(), {"Content-Type": "text/plain"}
+
+@route("GET", "/search")
+def search(req, params): return 200, json.dumps(req.query).encode(), {"Content-Type": "application/json"}
 
 def match(path, pattern):
     params = {}
