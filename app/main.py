@@ -2,6 +2,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers import notes,users
+import asyncio, time
 
 app = FastAPI()
 
@@ -16,4 +17,19 @@ def root():
 
 @app.post("/echo", status_code=201)
 def echo(payload: dict):
-    return payload 
+    return payload
+
+@app.get("/slow-blocking")
+async def slow_blocking():
+    time.sleep(2)
+    return ('done')
+
+@app.get("/slow-async")
+async def slow_async():
+    await asyncio.sleep(2)
+    return ('done')
+
+@app.get("/slow-def")
+def slow_def():
+    time.sleep(2)
+    return ('done')

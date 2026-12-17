@@ -55,6 +55,8 @@ Format: **Problem → Fix → Why it matters.** Your own Explain answers stay ab
 | `/users/1/` gave a 307 | Starlette's `redirect_slashes`; 307 keeps the method and body | `redirect_slashes=False` gives strict 404s like your raw server |
 | Only DELETE had `status_code` | The default success code is 200; set it only when different (201 create, 204 no body) | `HTTPException` overrides it for errors |
 | Two DELETEs returned 204, then 404 | Idempotent = same resulting **state**, not same response | A 204 must have no body |
+| `time.sleep` inside `async def`: 5 calls took 5 s | Use plain `def` for blocking code; `async def` only when you `await` | A blocking call freezes the single event loop, so every request waits |
+| Plain `def` vs `await`: how many threads? | `def` takes one pool thread per waiting request (about 40 max); `await` pauses on one thread | Threads cost memory and hit a pool limit; paused awaits are nearly free. Async never helps CPU-heavy work |
 
 ### Git
 | Problem | Fix | Why it matters |
