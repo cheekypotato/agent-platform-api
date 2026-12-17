@@ -1,12 +1,12 @@
-<button onclick="go()">POST /echo</button>
+<button onclick="go()">GET /</button>
 <pre id="out"></pre>
 <script>
 async function go() {
   try {
-    const r = await fetch("http://127.0.0.1:8000/echo", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({hello: "cors"}),
+    const r = await fetch("http://127.0.0.1:8000/users", {
+      method: "GET",
+      //headers: {"Content-Type": "application/json"},
+      //body: JSON.stringify({hello: "cors"}),
     });
     document.getElementById("out").textContent = r.status + " " + await r.text();
   } catch (e) {
