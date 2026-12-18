@@ -14,3 +14,22 @@ def delete_user(user_id: int)-> bool:
     else:
         del _users[user_id]
         return True
+
+_notes: dict[int,dict] = {}
+_next_id = 1
+
+def create_note (title: str, body: str) -> dict:
+    global _next_id
+    note = {"id": _next_id, "title": title, "body": body}
+    _notes[_next_id] = note
+    _next_id+=1
+    return note
+
+def list_notes()-> list[dict]:
+    notes = _notes.items()
+    return notes
+
+def get_note(note_id)-> dict | None:
+    if note_id not in _notes:
+        return None
+    return _notes[note_id]

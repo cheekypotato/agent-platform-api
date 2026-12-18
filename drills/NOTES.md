@@ -9,59 +9,66 @@ Phase 1.1
 ---
 
 ## Insights log (maintained by Claude)
-Format: **Problem → Fix → Why it matters.** Your own Explain answers stay above this line.
+Format: **Problem → Fix → Why it matters → Example.** Your own Explain answers stay above this line.
 
 ### Phase 1: HTTP by hand
-| Problem | Fix | Why it matters |
-| --- | --- | --- |
-| TCP is a byte stream with no message boundaries | HTTP frames itself: a blank line (`\r\n\r\n`) ends the headers; `Content-Length` or chunked encoding ends the body | Every HTTP parser, client or server, is built on these two rules |
-| Client loop hung without `Connection: close` | Read headers, then exactly `Content-Length` body bytes; keep leftover bytes for the next response | `recv` returns `b""` only when the peer closes; keep-alive needs length-based framing |
-| example.com gave `body bytes: 0` | It sent `Transfer-Encoding: chunked` (hex size lines, ending with a `0` chunk) | Servers that don't know the size up front stream chunks instead |
-| `recv(4096)` returned fewer bytes | `n` is only an upper limit; always loop | Never assume one `recv` gives one message |
-| `(304)` in the curl TLS trace | It's the TLS 1.3 version (0x0304), not HTTP 304 | ALPN in the TLS handshake picks HTTP/2 vs HTTP/1.1 |
-| HTTP/2 vs HTTP/1.1 output looked different | Same meaning, different wire format: pseudo-headers, no reason phrase, lowercase names | Header names are case-insensitive, so always normalize them |
+| Problem | Fix | Why it matters | Example |
+| --- | --- | --- | --- |
+| TCP is a byte stream with no message boundaries | A blank line ends the headers; `Content-Length` or chunked encoding ends the body | Every HTTP parser is built on these two rules | `...Content-Length: 5\r\n\r\nhello` → read headers to `\r\n\r\n`, then exactly 5 bytes |
+| Client loop hung without `Connection: close` | Read the headers, then exactly `Content-Length` bytes; keep leftover bytes | `recv` returns `b""` only when the peer closes | 2 requests on one socket: leftover `b"HTTP/1.1 200..."` is the start of response 2 |
+| example.com gave `body bytes: 0` | It used `Transfer-Encoding: chunked` | Servers that don't know the size stream chunks instead | `4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n` → body `Wikipedia` |
+| `recv(4096)` returned fewer bytes | `n` is only an upper limit; always loop | One `recv` is never guaranteed to be one message | `recv(65536)` on a 100 KB body returned chunks like 16384, 1448, ... |
+| `(304)` in the curl TLS trace | It's the TLS 1.3 version (0x0304), not HTTP 304 | ALPN picks HTTP/2 vs HTTP/1.1 during the handshake | `ALPN: curl offers h2,http/1.1` → `server accepted h2` |
+| HTTP/2 and HTTP/1.1 output looked different | Same meaning, different wire format | Header names are case-insensitive, so normalize them | HTTP/2 `404` vs HTTP/1.1 `404 Not Found`; `Content-Length` = `content-length` |
 
 ### Phase 2: Raw server
-| Problem | Fix | Why it matters |
-| --- | --- | --- |
-| `Address already in use` on restart | `SO_REUSEADDR` before `bind()` | Old connections sit in TIME_WAIT for 30-60 s |
-| curl: `Couldn't connect` | The server must be running in its own terminal | `accept()` blocking looks like a freeze but means "waiting for a client" |
-| Server hung or spun at 100% CPU | Every `recv` loop must keep what it read and stop on `b""` | Most networking hangs break one of those two rules |
-| `TypeError` splitting bytes with a str | Use `b"\r\n\r\n"` on bytes; decode only after | Python never mixes `bytes` and `str` |
-| Missing headers, curl rejecting responses | `+=` not `=`; `HTTP/1.1` exactly; no space before `:` | Exact framing; whitespace before the colon enables request smuggling |
-| A bad request crashed the whole server | `try/except/finally` around each request | One client must never take the server down for everyone |
-| Bad input returned 500 | Custom `BadRequest` → 400, caught **before** `except Exception` | 4xx = client's fault (don't retry), 5xx = ours (alert) |
-| `int()` accepted `+5`, `5_000`, `²` | `re.fullmatch(r"[0-9]+", raw)` for `Content-Length` | Servers disagreeing on body length = request smuggling |
-| `path[0]` crashed on an empty path | `target.startswith("/")` | Indexing crashes on empty strings; `startswith` can't |
-| Wrong method returned 404 | 405 plus an `Allow` header | The path exists; tell the client what it can do |
-| Browser blocked the API | CORS: preflight `OPTIONS` → 204 + `Allow-*`; `Allow-Origin` from an allow-list; `Vary: Origin` on every response | The browser enforces it, not the server; curl ignores it |
-| Page on `127.0.0.1:3000` blocked, `localhost:3000` allowed | Origin = scheme + host + port, compared as a string | Same machine, different origin |
-| `Failed to fetch` for both CORS and network errors | Read the DevTools status: `CORS error` vs `net::ERR_*` | Browsers hide the reason from JS on purpose |
-| Thought the server was keep-alive | It closes after every response, so send `Connection: close` | Keep-alive on a single-threaded server lets one idle client block everyone |
-| 400s produced no log line | Log once in `finally`; set `status` on every branch | One place to log means no branch can forget |
+| Problem | Fix | Why it matters | Example |
+| --- | --- | --- | --- |
+| `Address already in use` on restart | `SO_REUSEADDR` before `bind()` | Old connections sit in TIME_WAIT for 30-60 s | Ctrl+C, restart at once → `OSError: [Errno 48]`; `netstat` shows `TIME_WAIT` |
+| curl: `Couldn't connect` | The server must run in its own terminal | `accept()` blocking means "waiting for a client" | Terminal 1: `python3 server.py`; terminal 2: `curl ...` |
+| Server hung or spun at 100% CPU | Every `recv` loop keeps what it read and stops on `b""` | Most networking hangs break one of these two rules | `conn.recv(4096)` with the result discarded → `rest` never grows |
+| `TypeError` splitting bytes with a str | Use `b"\r\n\r\n"` on bytes; decode only after | Python never mixes `bytes` and `str` | `buf.split("\r\n\r\n")` ❌ → `buf.split(b"\r\n\r\n")` ✅ |
+| Missing headers, curl rejecting responses | `+=` not `=`; `HTTP/1.1` exactly; no space before `:` | Exact framing; space before the colon enables smuggling | `"HTTP:/1.1"` → curl error; `"Content-Type : x"` → invalid header |
+| A bad request crashed the server | `try/except/finally` around each request | One client must never take down the server | `/echo` returning a str instead of a dict → `(52) Empty reply` without try/except |
+| Bad input returned 500 | `BadRequest` → 400, caught before `except Exception` | 4xx = client's fault (don't retry); 5xx = ours (alert) | `printf "garbage\r\n\r\n" \| nc ...` → 400, not 500 |
+| `int()` accepted `+5`, `5_000`, `²` | `re.fullmatch(r"[0-9]+", raw)` | Servers disagreeing on body length = request smuggling | `int("5_000")` → 5000, but HTTP says invalid |
+| `path[0]` crashed on an empty path | `target.startswith("/")` | Indexing crashes on empty strings | `GET ?x=1` → path `""` → `""[0]` raises `IndexError` |
+| Wrong method returned 404 | 405 + `Allow` | The path exists; tell the client what works | `DELETE /` → `405`, `Allow: GET, OPTIONS` |
+| Browser blocked the API | Preflight 204 + `Allow-*`; allow-listed `Allow-Origin`; `Vary: Origin` | The browser enforces CORS; curl ignores it | Log shows `OPTIONS /echo` 204, then `POST /echo` 200 |
+| `127.0.0.1:3000` page blocked, `localhost:3000` allowed | Origin = scheme + host + port, compared as a string | Same machine, different origin | `allow_origins=["http://localhost:3000"]` rejects `http://127.0.0.1:3000` |
+| `Failed to fetch` for CORS and network errors alike | Read the DevTools status | Browsers hide the reason from JS on purpose | `CORS error` = blocked; `net::ERR_CONNECTION_REFUSED` = server down |
+| Thought the server was keep-alive | It closes after every response, so send `Connection: close` | Keep-alive on one thread lets an idle client block everyone | `curl -v url url` → second request opens a new connection |
+| 400s produced no log line | Log in `finally`; set `status` on every branch | One logging place means no branch can forget | `except BadRequest:` without `status = 400` → `status` stays `None`, no log |
 
 ### Phase 3: Routing
-| Problem | Fix | Why it matters |
-| --- | --- | --- |
-| A dict lookup matches only exact paths | Pattern routes like `/users/{id}` + segment matching | One route covers every ID |
-| Didn't understand decorators | `@route("GET", "/")` is the same as `home = route("GET", "/")(home)` | The `@` line only passes one argument, so decorators with arguments need two layers |
-| Every path matched every pattern | `return params` was inside the loop | Check indentation of returns in loops |
-| Handler got `KeyError` | Strip the braces from `{id}` → `id`; reject empty segments | Small parsing details decide 404 vs 200 |
-| Hard to tell which layer was broken | Test pure functions (`match`) with `assert`s before wiring them in | The start of unit testing (Lecture 26) |
-| `'bytes' object has no attribute 'get'` | Build `Request(...)` with keyword arguments | Adding a dataclass field silently shifted positional values |
-| OPTIONS broke after the router refactor | Handle preflight independently of route storage | That's why `CORSMiddleware` answers before routing |
-| `/users/me` gave 422 in FastAPI | Declare `/users/me` **before** `/users/{user_id}` | FastAPI matches routes in declaration order |
-| Handlers touching the `users` dict | `store.py` functions only | Phase 7 swaps in Postgres without touching handlers |
-| `/users/1/` gave a 307 | Starlette's `redirect_slashes`; 307 keeps the method and body | `redirect_slashes=False` gives strict 404s like your raw server |
-| Only DELETE had `status_code` | The default success code is 200; set it only when different (201 create, 204 no body) | `HTTPException` overrides it for errors |
-| Two DELETEs returned 204, then 404 | Idempotent = same resulting **state**, not same response | A 204 must have no body |
-| `time.sleep` inside `async def`: 5 calls took 5 s | Use plain `def` for blocking code; `async def` only when you `await` | A blocking call freezes the single event loop, so every request waits |
-| Plain `def` vs `await`: how many threads? | `def` takes one pool thread per waiting request (about 40 max); `await` pauses on one thread | Threads cost memory and hit a pool limit; paused awaits are nearly free. Async never helps CPU-heavy work |
+| Problem | Fix | Why it matters | Example |
+| --- | --- | --- | --- |
+| Dict lookup matches only exact paths | Pattern routes + segment matching | One route covers every ID | `/users/{id}` matches `/users/42` → `{"id": "42"}` |
+| Didn't understand decorators | `@route("GET", "/")` = `home = route("GET", "/")(home)` | `@` passes exactly one argument, so decorators with arguments need two layers | `@register("GET", "/")` with 3 params → `TypeError: missing 'fn'` |
+| Every path matched every pattern | `return params` was inside the loop | Check where returns sit in loops | First segments `""` == `""` → returned `{}` after one comparison |
+| Handler got `KeyError` | Strip braces: `{id}` → `id`; reject empty segments | Small parsing details decide 404 vs 200 | `params["{id}"]` ❌; `/users/` must not match `/users/{id}` |
+| Hard to tell which layer was broken | `assert`s on pure functions first | The start of unit testing | `assert match("/nope", "/") is None` |
+| `'bytes' object has no attribute 'get'` | Build `Request(...)` with keyword arguments | A new field silently shifted positional values | `Request(..., rest[:n], query)` put the body into `query` |
+| OPTIONS broke after the router refactor | Handle preflight independently of route storage | That's why `CORSMiddleware` runs before routing | Dict `setdefault("OPTIONS", ...)` stopped working once `ROUTES` became a list |
+| `/users/me` gave 422 in FastAPI | Declare `/users/me` before `/users/{user_id}` | FastAPI matches in declaration order | `"me"` tried as `int` → 422 |
+| Handlers touched the `users` dict | `store.py` functions only | Postgres swaps in later without touching handlers | `store.get_user(1)` instead of `users[1]` |
+| `/users/1/` gave a 307 | Starlette's `redirect_slashes`; 307 keeps the method | `redirect_slashes=False` gives strict 404s | `curl -i .../users/1/` → `location: .../users/1` |
+| Only DELETE had `status_code` | The default is 200; set it when the success code differs | `HTTPException` overrides it for errors | `@router.post(..., status_code=201)`, `@router.delete(..., status_code=204)` |
+| Two DELETEs: 204, then 404 | Idempotent = same resulting state, not same response | A 204 must have no body | After both calls, user 2 is gone either way |
+| `time.sleep` in `async def`: 5 calls took 5 s | Plain `def` for blocking code; `async def` only when awaiting | One blocking call freezes the event loop | `/slow-blocking` ≈ 5 s, `/slow-async` ≈ 1 s, `/slow-def` ≈ 1 s |
+| `def` vs `await`: how many threads? | `def` takes one pool thread per waiting request (≈40 max); `await` pauses on one thread | Threads cost memory and hit a pool limit; async doesn't help CPU work | 50 calls: `/slow-def` ≈ 2 s, `/slow-async` ≈ 1 s |
+
+### Phase 4: Request and response models
+| Problem | Fix | Why it matters | Example |
+| --- | --- | --- | --- |
+| `UnboundLocalError` on `_next_id += 1` | `global _next_id` in the function | Assigning makes a name local; mutating a dict doesn't | `_notes[k] = v` needs no `global`; `_next_id += 1` does |
+| Two simultaneous POSTs could get the same ID | `threading.Lock()` around the counter; Postgres generates IDs later | Plain `def` handlers run in a thread pool | Both threads read `_next_id = 5` → two notes with ID 5 |
+| 422 with `loc: ["query", "title"]` | Take `note: NoteIn`, not `title: str, body: str` | Simple types come from the query; a Pydantic model comes from the body. `loc[0]` says where FastAPI looked | `def create_note(title: str)` expects `?title=first`; `def create_note(note: NoteIn)` reads `{"title": "first"}` |
 
 ### Git
-| Problem | Fix | Why it matters |
-| --- | --- | --- |
-| Pushed branch not shown on GitHub | Push branches explicitly (`git push -u origin <branch>`); the front page shows only `main` | Local branches stay local until pushed |
-| Tagged before merging | Delete the tag (locally and remotely), merge, `git pull`, then tag | `git tag` labels whatever commit you're on |
-| When to commit and push | At every working point; push feature branches freely; squash on merge if you want one commit | Commits are free save points |
-| Revisiting old phases | Tags (`git switch --detach phase-2`) and merged PR pages | Deleting a merged branch loses nothing |
+| Problem | Fix | Why it matters | Example |
+| --- | --- | --- | --- |
+| Pushed branch not shown on GitHub | Push branches explicitly; the front page shows only `main` | Local branches stay local until pushed | `git push -u origin phase-3-routing`, then pick it in the branch dropdown |
+| Tagged before merging | Delete the tag, merge, `git pull`, tag again | `git tag` labels whatever commit you're on | `git tag -d x && git push origin --delete x` |
+| When to commit and push | At every working point; push feature branches freely; squash on merge | Commits are free save points | `git restore server.py` takes you back to the last commit |
+| Revisiting old phases | Tags and merged PR pages | Deleting a merged branch loses nothing | `git switch --detach raw-server-final` |
