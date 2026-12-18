@@ -1,5 +1,5 @@
 # all data access: the only file that touches the users dict
-
+from datetime import datetime, timezone
 _users = {1: "Asha", 2: "Ravi"}     #leading underscore = "private to this file"
 
 def list_users(limit: int | None = None)-> list[dict]:
@@ -20,13 +20,13 @@ _next_id = 1
 
 def create_note (title: str, body: str) -> dict:
     global _next_id
-    note = {"id": _next_id, "title": title, "body": body}
+    note = {"id": _next_id, "title": title, "body": body, "created_at": datetime.now(timezone.utc)}
     _notes[_next_id] = note
     _next_id+=1
     return note
 
 def list_notes()-> list[dict]:
-    notes = _notes.items()
+    notes = _notes.values()
     return notes
 
 def get_note(note_id)-> dict | None:

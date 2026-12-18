@@ -64,6 +64,7 @@ Format: **Problem → Fix → Why it matters → Example.** Your own Explain ans
 | `UnboundLocalError` on `_next_id += 1` | `global _next_id` in the function | Assigning makes a name local; mutating a dict doesn't | `_notes[k] = v` needs no `global`; `_next_id += 1` does |
 | Two simultaneous POSTs could get the same ID | `threading.Lock()` around the counter; Postgres generates IDs later | Plain `def` handlers run in a thread pool | Both threads read `_next_id = 5` → two notes with ID 5 |
 | 422 with `loc: ["query", "title"]` | Take `note: NoteIn`, not `title: str, body: str` | Simple types come from the query; a Pydantic model comes from the body. `loc[0]` says where FastAPI looked | `def create_note(title: str)` expects `?title=first`; `def create_note(note: NoteIn)` reads `{"title": "first"}` |
+| `datetime` can't go into JSON directly | Let a Pydantic model convert it: ISO 8601 string out, parsed back in | JSON has no date type; only a schema knows which strings are dates | `json.dumps({"t": now})` → `TypeError`; `NoteOut.created_at` → `"2026-12-18T11:59:00Z"` |
 
 ### Git
 | Problem | Fix | Why it matters | Example |
