@@ -15,8 +15,8 @@ def delete_user(user_id: int)-> bool:
         del _users[user_id]
         return True
 
-_notes: dict[int,dict] = {}
-_next_id = 1
+_notes: dict[int,dict] = {}     # note[] = {id,{id, title, body, created_at}}
+_next_id = 0
 
 def create_note (title: str, body: str) -> dict:
     global _next_id
@@ -25,8 +25,8 @@ def create_note (title: str, body: str) -> dict:
     _next_id+=1
     return note
 
-def list_notes()-> list[dict]:
-    notes = _notes.values()
+def list_notes(limit: int, offset: int)-> list[dict]:
+    notes = [_notes[key] for key in range(offset, min(offset+limit, len(_notes)))]
     return notes
 
 def get_note(note_id)-> dict | None:
