@@ -7,7 +7,7 @@ router = APIRouter(prefix="/notes", tags=["notes"])
 
 #These functions under @router.... are called handlers coz they handle the routed request
 
-def pagination(limit: int = 20, offset:int = 0):
+def pagination(limit: int = 20, offset:int = 1):
     return {'limit': min(limit,100), 'offset': offset}
 
 def get_note_or_404(note_id: int):

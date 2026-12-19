@@ -77,6 +77,11 @@ Format: **Problem → Fix → Why it matters → Example.** Your own Explain ans
 | A dependency raises `HTTPException` | The handler never runs | Checks inside dependencies can't be skipped or forgotten: the basis of every auth check | `/notes/999` → 404, and `print("handler ran")` never prints |
 | Dependency parameters | Validated and filled like a handler's (query, path, headers) | Bad input is rejected before your code runs | `?limit=abc` → 422 at `["query","limit"]`; `get_note_or_404(note_id)` is filled from `{note_id}` |
 
+### Phase 5: Authentication
+| Problem | Fix | Why it matters | Example |
+| --- | --- | --- | --- |
+| Two registrations for the same email at once | Check and insert under one lock, with an email → id index | An index enforces uniqueness, like a DB `UNIQUE` constraint | `if email in _user_id_by_email: return None` inside `with _users_lock:` |
+
 ### Git
 | Problem | Fix | Why it matters | Example |
 | --- | --- | --- | --- |
