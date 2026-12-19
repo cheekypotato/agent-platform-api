@@ -1,28 +1,57 @@
 # all data access: the only file that touches the users dict
 from datetime import datetime, timezone
-_users = {1: "Asha", 2: "Ravi"}     #leading underscore = "private to this file"
+import threading
 
+############### USERS ######################
+
+_users: dict[int, dict] = {}    #{id: {"id", "email", "password_hash", "created_at"}}      #leading underscore = "private to this file"
+_user_id_by_email: dict[str, int] = {}   # email -> id: an "index" for fast, unique lookups
+_user_id = 1
+_users_lock = threading.Lock()  # to prevent multiple registrations of the same email ID concurrently 
+
+def create_user(email: str, password_hash: str) -> dict | None:
+    global _user_id
+    email = email.strip().lower()
+    with _users_lock:   #Without a lock, two simultaneous registrations for the same email ID could happen. . 
+        if email in _user_id_by_email:
+            return None
+        user = {'id':_user_id, 'email': email, 'password_hash': password_hash, 'created_at': datetime.now(timezone.utc)}
+        _users[_user_id]= user
+        _user_id_by_email[email] = _user_id
+        _user_id+= 1
+    return user
+    
 def list_users(limit: int | None = None)-> list[dict]:
-    items = [{"id": uid, "name": name} for uid,name in _users.items()]
-    return items[:limit] if limit is not None else items
+    users = list(_users.values())
+    return users[:limit] if limit is not None else users
 
 def get_user(user_id: int) -> dict | None:
-    return {"id": user_id, "name": _users[user_id]} if user_id in _users else None
+    return _users.get(user_id)
+
+def get_user_by_email(email: str)-> dict | None:
+    user_id = _user_id_by_email.get(email.strip().lower())
+    return _users[user_id] if user_id is not None else None
 
 def delete_user(user_id: int)-> bool:
-    if user_id not in _users: return False
-    else:
-        del _users[user_id]
-        return True
+    with _users_lock:   
+        user = _users.pop(user_id, None)
+        if not user:
+            return False
+        del _user_id_by_email[user['email']]    # keep the index in sync
+    return True
+
+################# NOTES ####################
 
 _notes: dict[int,dict] = {}     # note[] = {id,{id, title, body, created_at}}
-_next_id = 0
+_note_id = 1
+_note_lock = threading.Lock()
 
 def create_note (title: str, body: str) -> dict:
-    global _next_id
-    note = {"id": _next_id, "title": title, "body": body, "created_at": datetime.now(timezone.utc)}
-    _notes[_next_id] = note
-    _next_id+=1
+    global _note_id
+    with _note_lock:
+        note = {"id": _note_id, "title": title, "body": body, "created_at": datetime.now(timezone.utc)}
+        _notes[_note_id] = note
+        _note_id+=1
     return note
 
 def list_notes(limit: int, offset: int)-> list[dict]:
