@@ -1,6 +1,8 @@
-from fastapi import APIRouter, HTTPException
-from app.schemas import UserCreate, UserOut
+from fastapi import APIRouter, HTTPException, Cookie, Response, Depends
+from app.schemas import UserCreate, UserOut, Login
 from app import security, store
+from typing import Annotated
+from app.dependencies import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -11,3 +13,32 @@ def register(data: UserCreate) -> UserOut:
     if not user:
         raise HTTPException(status_code=409, detail='email already registered')
     return user
+
+@router.post("/theme")
+def set_theme(response: Response):
+    response.set_cookie("theme", "dark", httponly=True, samesite='lax', max_age= 3600)
+    return {'ok': True}
+
+@router.get("/theme")
+def read_theme(theme: Annotated[str | None, Cookie()] = None):
+    return {"theme": theme}
+
+@router.post("/login")
+def login(data: Login, response: Response):
+    user = security.authenticate_user(data.email, data.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="invalid email or password")
+    sid = store.create_session(user['id'])
+    response.set_cookie("sid", sid, httponly=True, samesite='lax', max_age=3600)
+    return {'ok': True}
+
+@router.post("/logout", status_code= 204)
+def logout(response: Response, sid: Annotated[str | None, Cookie()] = None):
+    store.delete_session(sid)
+    response.delete_cookie("sid")
+
+@router.post("/logout-all", status_code= 204)
+def logout_all(user: Annotated[dict, Depends(get_current_user)], response: Response):
+    store.delete_user_sessions(user["id"])
+    response.delete_cookie("sid")
+

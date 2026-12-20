@@ -1,6 +1,7 @@
 # all data access: the only file that touches the users dict
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import threading
+import secrets
 
 ############### USERS ######################
 
@@ -62,3 +63,28 @@ def get_note(note_id)-> dict | None:
     if note_id not in _notes:
         return None
     return _notes[note_id]
+
+################# SESSION ###################
+
+_sessions: dict[str, dict] = {}     #{sid: {"user_id", "expires_at"}}
+def create_session(user_id: int, ttl_seconds: int = 3600) -> str:
+    sid = secrets.token_urlsafe(32)     # 256 bits - impossible to guess
+    _sessions[sid] = {'user_id': user_id, 'expires_at': datetime.now(timezone.utc) + timedelta(seconds= ttl_seconds)}
+    return sid
+
+def get_session(sid: str)-> dict | None:
+    session = _sessions.get(sid, None)
+    if not session:
+        return None
+    elif session['expires_at']< datetime.now(timezone.utc):
+        _sessions.pop(sid, None)
+        return None
+    else: return session
+
+def delete_session(sid: str) -> None:
+    session = _sessions.pop(sid, None)
+
+def delete_user_sessions(user_id: int) -> None:
+    to_delete = [sid for sid, s in _sessions.items() if s["user_id"] == user_id]
+    for session in to_delete:
+        _sessions.pop(session, None)
