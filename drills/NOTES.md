@@ -80,7 +80,20 @@ Format: **Problem → Fix → Why it matters → Example.** Your own Explain ans
 ### Phase 5: Authentication
 | Problem | Fix | Why it matters | Example |
 | --- | --- | --- | --- |
+| Same password hashed twice gives different hashes | A random salt is stored inside the hash string; `verify` reads it back out | Identical passwords don't produce identical hashes, so precomputed (rainbow) tables are useless | `$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>`: one string holds algorithm, cost, salt and hash |
+| Why a password hash must be slow | Use Argon2/bcrypt, never SHA-256 | Slowness limits how many guesses per second an attacker can try against a stolen database | 20 Argon2 hashes take seconds; 20 SHA-256 hashes take microseconds |
+| Session IDs must be unguessable | `secrets.token_urlsafe(32)`, never `random` | A predictable ID lets anyone log in as anyone | 32 bytes = 256 random bits from the OS |
+| JavaScript reading the session cookie | Set it `HttpOnly` (plus `SameSite=Lax`, and `Secure` in production) | An XSS bug can't steal an `HttpOnly` cookie; `SameSite` blocks cross-site POSTs carrying it | `document.cookie` in the console doesn't show `sid` |
+| Sessions vanished on server restart | Keep sessions in a shared external store (Redis) in production | In-process memory dies with the process and isn't shared between server instances | After a reload, the old cookie → 401 |
+| Revoking access | Stateful sessions: delete the server-side record | Logout takes effect immediately, and "log out everywhere" is one delete | `/logout-all` from one device → both devices get 401 |
+| Logout without `get_current_user` | Delete whatever session the cookie names; always return success | Logout must be idempotent: an expired user clicking Logout shouldn't see a 401 | `POST /logout` with no cookie → 204 |
 | Two registrations for the same email at once | Check and insert under one lock, with an email → id index | An index enforces uniqueness, like a DB `UNIQUE` constraint | `if email in _user_id_by_email: return None` inside `with _users_lock:` |
+| Deleting from a dict while looping over it | Collect the keys first, then delete | Python stops with `RuntimeError` rather than skip or repeat items | `for sid in _sessions: del _sessions[sid]` ❌ → `to_delete = [...]`, then `pop` each ✅ |
+| Check-then-act on shared data (`get`, then `del`) | One atomic step: `_sessions.pop(sid, None)`, or a lock | Plain `def` handlers run in parallel threads; another thread can act between the check and the act | Two requests with the same expired cookie: both see it, the second `del` raises `KeyError` → 500 |
+| An auth check written inside each handler can be forgotten | Make it a dependency: `user: Annotated[dict, Depends(get_current_user)]` | The handler can't run for a logged-out caller: no session means a 401 before any handler code | `GET /me` without the `sid` cookie → 401, and `me()` never executes |
+| Logged-out caller got 422 instead of 401 | Give optional inputs a default: `sid: Annotated[str \| None, Cookie()] = None` | A parameter without a default is required, so FastAPI rejects the request before your auth logic runs. `str \| None` alone doesn't make it optional | `GET /users/me` with no cookie → 422 "field required", instead of 401 |
+| A session outlives its user | `get_current_user` re-checks that the user still exists, and raises 401 if not | A session only proves who someone *was* when they logged in; account state can change after that | Delete user 1 while their session is live → `/me` returned `200 null` |
+| Same 401 message, but response time still reveals which emails exist | When the email is unknown, still run `verify_password` against a fixed dummy hash, so both paths do the same work | Identical messages don't stop enumeration if one path skips the slow hash | Measured: unknown email ≈ 1 ms per login, wrong password ≈ 96 ms |
 
 ### Git
 | Problem | Fix | Why it matters | Example |

@@ -2,19 +2,12 @@ from fastapi import APIRouter, HTTPException, Depends
 from app import store
 from typing import Annotated
 from app.schemas import NoteIn, NoteOut
-
+from app.dependencies import pagination, get_note_or_404
 router = APIRouter(prefix="/notes", tags=["notes"])
 
 #These functions under @router.... are called handlers coz they handle the routed request
 
-def pagination(limit: int = 20, offset:int = 1):
-    return {'limit': min(limit,100), 'offset': offset}
-
-def get_note_or_404(note_id: int):
-    note = store.get_note(note_id)
-    if not note:
-        raise HTTPException(status_code=404)
-    return note
+########## HANDLERS ##############
 
 @router.post("", status_code=201)
 def create_note(note: NoteIn) -> NoteOut:      #We used the parameter of the class NoteIn, so that the function fetches this parameter from the JSON body and not from the query  
