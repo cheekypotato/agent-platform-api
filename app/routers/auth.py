@@ -42,3 +42,9 @@ def logout_all(user: Annotated[dict, Depends(get_current_user)], response: Respo
     store.delete_user_sessions(user["id"])
     response.delete_cookie("sid")
 
+@router.post("/token")
+def token(data: Login):
+    user = security.authenticate_user(data.email, data.password)
+    if not user:
+            raise HTTPException(status_code=401, detail="invalid email or password")
+    return {'access_token': security.create_access_token(user['id']), 'token_type': 'bearer'}   # standard OAuth 2 response shape, so client libraries know how to read it
