@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Cookie, Response, Depends
-from app.schemas import UserCreate, UserOut, Login
+from app.schemas import UserCreate, UserOut, Login, RefreshIn
 from app import security, store
 from typing import Annotated
 from app.dependencies import get_current_user
@@ -41,10 +41,18 @@ def logout(response: Response, sid: Annotated[str | None, Cookie()] = None):
 def logout_all(user: Annotated[dict, Depends(get_current_user)], response: Response):
     store.delete_user_sessions(user["id"])
     response.delete_cookie("sid")
+    store.revoke_user_refresh_tokens(user["id"])
 
 @router.post("/token")
 def token(data: Login):
     user = security.authenticate_user(data.email, data.password)
     if not user:
             raise HTTPException(status_code=401, detail="invalid email or password")
-    return {'access_token': security.create_access_token(user['id']), 'token_type': 'bearer'}   # standard OAuth 2 response shape, so client libraries know how to read it
+    return {'access_token': security.create_access_token(user['id']),'refresh_token': store.create_refresh_token(user['id']), 'token_type': 'bearer'}   # standard OAuth 2 response shape, so client libraries know how to read it
+
+@router.post("/refresh")
+def refresh(data: RefreshIn):
+    user_id = store.use_refresh_token(data.refresh_token)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail= 'Invalid user token')
+    return {'access_token': security.create_access_token(user_id), 'refresh_token': store.create_refresh_token(user_id), 'token_type': 'bearer'}
