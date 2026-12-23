@@ -11,6 +11,40 @@ Phase 1.1
 ## Insights log (maintained by Claude)
 Format: **Problem → Fix → Why it matters → Example.** Your own Explain answers stay above this line.
 
+### General rules (distilled from Phases 1–5)
+Rules that held across every phase. Each one cost us a bug or a design decision.
+
+| # | Rule | Where we hit it |
+| --- | --- | --- |
+| 1 | **Never trust client input.** Any lookup keyed by client-supplied data must handle "not found"; attackers and buggy clients send keys you never stored | `_refresh_tokens[_hash(token)]` → `KeyError` → 500; fix: `.get()` → 401 |
+| 2 | **Client mistakes must never produce a 500.** 4xx = the client's fault, 5xx = ours | `garbage` request line, `?x=1` target, missing `sub` claim, unknown refresh token all once returned 500 |
+| 3 | **Validate at the boundary, strictly.** Parse untrusted input with explicit rules, not lenient converters | `int("5_000")` accepted for `Content-Length`; Pydantic models reject bad bodies before handlers run |
+| 4 | **Normalize before you compare or store** | Header names lowercased; emails `strip().lower()` so `Asha@X.com` = `asha@x.com` |
+| 5 | **Check-then-act on shared state must be atomic, and a lock only works if every access takes it** | Duplicate registrations; double `del` of a session; `logout-all` revoking without the refresh lock |
+| 6 | **Don't mutate a collection while iterating over it** | `delete_user_sessions` deleting inside `for sid in _sessions` → `RuntimeError` |
+| 7 | **Guards fail closed.** An auth check must end by denying; never fall through to `None` | `get_current_user` with no credentials returned `None` → 500 everywhere it was used |
+| 8 | **Put cross-cutting checks in one place** (dependency or middleware) so no handler can forget them | `Depends(get_current_user)`; CORS headers merged in one spot; `CORSMiddleware` before routing |
+| 9 | **Allow-list what goes out.** Never return internal objects directly; filter through an output model | `/users/me` without `-> UserOut` leaked `password_hash` |
+| 10 | **Secrets never go in URLs, logs or git.** Body or header for transport; `.env` (git-ignored) for config; store only hashes | `RefreshIn` body, not `?refresh_token=`; `JWT_SECRET` in `.env`; `jar.txt` ignored |
+| 11 | **Don't let attacker-controlled data choose security behavior; verify the shape you rely on** | Pin `algorithms=["HS256"]` (`alg: none`); `require=["exp","sub"]` |
+| 12 | **Indistinguishable failures, in message and in timing** | Same 401 for unknown email and wrong password, but 1 ms vs 96 ms still leaked |
+| 13 | **Server-side state is revocable; stateless isn't** | Session deleted → 401 at once; JWT still 200 after `logout-all` until `exp` |
+| 14 | **Explicit beats truthy.** Compare with `is None`, not `if x:` | ID `0` would read as "no user"; empty dict `{}` is a valid "matched" result |
+| 15 | **Optional means a default.** A parameter without `= None` is required | Missing `sid` cookie → 422 instead of 401 |
+| 16 | **Never block inside `async def`** | `time.sleep` in `async def` froze the event loop: 5 calls took 5 s |
+| 17 | **One layer owns data access** | Handlers call `store.*` only, so Postgres can replace it untouched |
+| 18 | **Test small pure functions in isolation before wiring them in** | `assert`s on `match()` caught the "every path matches" bug instantly |
+| 19 | **A byte stream has no message boundaries; framing is your job.** Mark the end of variable text with a delimiter and the end of arbitrary bytes with a length | `\r\n\r\n` ends headers; `Content-Length` or chunked encoding ends the body |
+| 20 | **Every read loop keeps what it read and stops on end-of-stream** | Discarded `recv` result → infinite wait; ignored `b""` → 100% CPU spin |
+| 21 | **Lengths are counted in bytes, not characters** | `len("✓") == 1` but `len("✓".encode()) == 3`; `Content-Length` must use the bytes |
+| 22 | **Clean up on every exit path** (`finally`, `with`), and put shared bookkeeping there too | `conn.close()` in `finally`; one access-log line per request from `finally` |
+| 23 | **Fail fast on missing configuration** | `os.environ["JWT_SECRET"]` crashes at startup instead of failing at the first login |
+| 24 | **Make retry-prone operations idempotent** | DELETE twice → same end state; logout with no or expired cookie → 204, not 401 |
+| 25 | **Use the precise status code; each one tells the client what to do next** | 405 + `Allow`, 201 for create, 204 with no body, 409 for a duplicate email, 422 vs 400 |
+| 26 | **Security-sensitive randomness comes from `secrets`; passwords get a slow, salted hash** | `secrets.token_urlsafe(32)` for session IDs; Argon2, never SHA-256, for passwords |
+| 27 | **Store times in UTC, timezone-aware; do time arithmetic with `timedelta`** | `datetime.now(timezone.utc) + timedelta(seconds=3600)`; `+ 3600` raised `TypeError` |
+| 28 | **Construct multi-field objects with keyword arguments** | Adding a dataclass field silently shifted the body into `query` with positional arguments |
+
 ### Phase 1: HTTP by hand
 | Problem | Fix | Why it matters | Example |
 | --- | --- | --- | --- |
@@ -98,6 +132,11 @@ Format: **Problem → Fix → Why it matters → Example.** Your own Explain ans
 | Accepting whatever algorithm the token header claims | Always pass `algorithms=["HS256"]` to `jwt.decode` | The header is attacker-controlled; without pinning, an `alg: none` token with no signature could pass | `jwt.encode({"sub": "1"}, None, algorithm="none")` → 401 |
 | A validly signed token with an unexpected shape | Require the claims you read: `options={"require": ["exp", "sub"]}`; treat any parse failure as invalid | A good signature proves who issued the token, not that it has the fields your code expects | Signed token without `sub` → `KeyError` → 500 instead of 401 |
 | A JWT can't be revoked | Keep access tokens short-lived (minutes), and add server-side state (refresh tokens, a denylist) where revocation matters | The server stores nothing, so it has nothing to delete: the token stays valid until `exp` | After `/logout-all`, the cookie session → 401, but the JWT → still 200 |
+| One token can't give both a long login and fast revocation | Short access JWT (10 min) + long, server-stored refresh token (7 days), sent only to `/refresh` | Login length and theft window become separate numbers; revoking refresh tokens locks a user out within ≤10 min with no lookup on normal requests | 7-day JWT alone: stolen token works all week. With refresh tokens: `logout-all` → the next refresh fails |
+| A stolen refresh token | Rotation (each refresh token works once) + reuse detection (a used token coming back → revoke all of that user's tokens) | A legitimate client never resends a used token, so reuse means a copy exists | Refresh R1 → R2; replay R1 → 401 and R2 is dead too |
+| Storing refresh tokens | Store only `sha256(token)`; fast hashing is fine here | 256 random bits can't be brute-forced, and a deterministic hash allows direct lookup (Argon2's random salt wouldn't) | `_refresh_tokens[_hash(token)]`; passwords still need Argon2 |
+| Looking up client-supplied keys with `d[key]` | Use `d.get(key)` and handle `None` | Clients and attackers send keys you never stored; `[...]` raises `KeyError` → 500 | Unknown or revoked refresh token → 500 instead of 401 (9 `KeyError`s in one test run) |
+| A lock that only some code paths take | Every read and write of the shared data takes the lock; use a private `_locked` helper inside already-locked code | A lock protects data only if all access goes through it, and a plain `Lock` deadlocks if the same thread takes it twice | `logout-all` revoking without the lock while `/refresh` modifies the same dict |
 
 ### Git
 | Problem | Fix | Why it matters | Example |

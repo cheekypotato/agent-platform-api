@@ -88,3 +88,44 @@ def delete_user_sessions(user_id: int) -> None:
     to_delete = [sid for sid, s in _sessions.items() if s["user_id"] == user_id]
     for session in to_delete:
         _sessions.pop(session, None)
+
+############## REFRESH TOKENS #################
+
+import hashlib
+
+_refresh_tokens: dict[str, dict] = {}     # {sha256(token):{"user_id", "expires_at", "used"}}
+_refresh_lock = threading.Lock()
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+def create_refresh_token(user_id: int, days: int = 7) -> str:
+    token = secrets.token_urlsafe(32)
+    with _refresh_lock:
+        _refresh_tokens[_hash(token)] = {'user_id': user_id, 'expires_at': datetime.now(timezone.utc) + timedelta(days= days), 'used': False}
+    # store under _hash(token): user_id, expires_at, used=False
+    return token                           # the raw token is returned ONCE and never stored
+
+def use_refresh_token(token: str) -> int | None:
+    """Returns the user_id if the token is valid and unused, and marks it used."""
+    with _refresh_lock:
+        user_token = _refresh_tokens.get(_hash(token))
+        if user_token is None or (user_token['expires_at'] < datetime.now(timezone.utc)):
+            return None
+        user_id = user_token['user_id']
+        if user_token['used'] == True:
+            _revoke_locked(user_id)
+            return None
+        user_token['used'] = True
+        return user_id
+        # 1. look up _hash(token); missing or expired → None
+        # 2. already used → REUSE DETECTED: revoke ALL of that user's refresh tokens → None
+        # 3. otherwise mark used=True and return user_id
+
+def _revoke_locked(user_id: int) -> None:
+    for h in [h for h, info in _refresh_tokens.items() if info["user_id"] == user_id]:
+        _refresh_tokens.pop(h, None)
+
+def revoke_user_refresh_tokens(user_id: int) -> None:   # public: takes the lock
+    with _refresh_lock:
+        _revoke_locked(user_id)
